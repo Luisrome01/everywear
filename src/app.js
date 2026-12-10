@@ -321,6 +321,104 @@ function floatingSelection() {
   return `<button class="floating-selection ${cartCount() ? "has-items" : ""}" data-action="open-cart" aria-label="Abrir tu selección de ${cartCount()} artículos"><span class="floating-icon">${icon("bag",21)}</span><span>Tu selección</span><span class="floating-count">${cartCount()}</span></button>`;
 }
 
+// Accessible photo lightbox outside the product dialog, so zoom never loses the selected size.
+function openProductImageViewer() {
+  const product=productOf(state.productId);
+  if(!product)return;
+  const photos=product.images?.length?product.images:[product.image];
+  let index=Math.max(0,Math.min(photos.length-1,state.photoIndex));
+  const dialog=document.createElement("dialog");
+  dialog.className="ew-zoom-dialog";
+  dialog.setAttribute("aria-label","Fotografías ampliadas de "+product.name);
+  dialog.innerHTML=`<div class="ew-zoom-shell">
+    <div class="ew-zoom-top"><div class="ew-zoom-heading"><span>EVERYWEAR / DETALLES</span><strong></strong></div>
+      <button type="button" class="ew-zoom-close" aria-label="Cerrar fotografía ampliada">✕</button></div>
+    <div class="ew-zoom-canvas" aria-label="Fotografía ampliada; arrastra para explorar">
+      <img class="ew-zoom-image" alt="" draggable="false">
+    </div>
+    <div class="ew-zoom-bottom"><div class="ew-zoom-navigation">
+      <button type="button" data-zoom-step="-1" aria-label="Foto anterior">←</button>
+      <span class="ew-zoom-counter"></span>
+      <button type="button" data-zoom-step="1" aria-label="Foto siguiente">→</button>
+    </div><div class="ew-zoom-controls">
+      <button type="button" data-zoom-level="-1" aria-label="Alejar">−</button>
+      <span class="ew-zoom-scale">100%</span>
+      <button type="button" data-zoom-level="1" aria-label="Acercar">+</button>
+      <button type="button" data-zoom-level="0" aria-label="Restablecer zoom">Restablecer</button>
+    </div></div>
+  </div>`;
+  document.body.appendChild(dialog);
+  const img=dialog.querySelector(".ew-zoom-image");
+  const canvas=dialog.querySelector(".ew-zoom-canvas");
+  const counter=dialog.querySelector(".ew-zoom-counter");
+  const scaleLabel=dialog.querySelector(".ew-zoom-scale");
+  const pointers=new Map();
+  let scale=1,panX=0,panY=0,pinchDistance=0,pinchStartScale=1;
+  const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+  function applyTransform(){
+    // Limit panning based on the visible image dimensions.
+    const rect=canvas.getBoundingClientRect();
+    const naturalRatio=(img.naturalWidth||1)/(img.naturalHeight||1);
+    const baseWidth=Math.min(rect.width,rect.height*naturalRatio);
+    const baseHeight=baseWidth/naturalRatio;
+    panX=clamp(panX,-Math.max(0,(baseWidth*scale-rect.width)/2),Math.max(0,(baseWidth*scale-rect.width)/2));
+    panY=clamp(panY,-Math.max(0,(baseHeight*scale-rect.height)/2),Math.max(0,(baseHeight*scale-rect.height)/2));
+    img.style.transform=`translate(${panX}px,${panY}px) scale(${scale})`;
+    scaleLabel.textContent=Math.round(scale*100)+"%";
+    canvas.classList.toggle("is-magnified",scale>1);
+  }
+  function setZoom(next){scale=clamp(next,1,4);if(scale===1){panX=0;panY=0;}applyTransform();}
+  function showPhoto(next){
+    index=(next+photos.length)%photos.length;
+    img.src=photos[index];
+    img.alt=product.name+" — fotografía "+(index+1)+" de "+photos.length;
+    counter.textContent=(index+1)+" / "+photos.length;
+    state.photoIndex=index;
+    pointers.clear();setZoom(1);
+    img.onload=applyTransform;
+  }
+  dialog.querySelector(".ew-zoom-heading strong").textContent=product.name;
+  dialog.querySelector(".ew-zoom-close").addEventListener("click",()=>dialog.close());
+  dialog.addEventListener("click",e=>{if(e.target===dialog)dialog.close();});
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  dialog.querySelectorAll("[data-zoom-step]").forEach(b=>b.addEventListener("click",()=>showPhoto(index+Number(b.dataset.zoomStep))));
+  dialog.querySelectorAll("[data-zoom-level]").forEach(b=>b.addEventListener("click",()=>setZoom(Number(b.dataset.zoomLevel)===0?1:scale+Number(b.dataset.zoomLevel)*.5)));
+  dialog.addEventListener("keydown",e=>{
+    if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();showPhoto(index+(e.key==="ArrowRight"?1:-1));}
+    if(e.key==="+"||e.key==="="){e.preventDefault();setZoom(scale+.5);}
+    if(e.key==="-"){e.preventDefault();setZoom(scale-.5);}
+  });
+  canvas.addEventListener("wheel",e=>{e.preventDefault();setZoom(scale+(e.deltaY<0?.25:-.25));},{passive:false});
+  canvas.addEventListener("dblclick",()=>setZoom(scale>1?1:2));
+  canvas.addEventListener("pointerdown",e=>{
+    if(e.button!==0&&e.pointerType==="mouse")return;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    canvas.setPointerCapture(e.pointerId);
+    if(pointers.size===2){
+      const v=[...pointers.values()];
+      pinchDistance=Math.hypot(v[0].x-v[1].x,v[0].y-v[1].y);
+      pinchStartScale=scale;
+    }
+  });
+  canvas.addEventListener("pointermove",e=>{
+    if(!pointers.has(e.pointerId))return;
+    const old=pointers.get(e.pointerId);
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===2){
+      const v=[...pointers.values()];
+      const distance=Math.hypot(v[0].x-v[1].x,v[0].y-v[1].y);
+      if(pinchDistance)setZoom(pinchStartScale*distance/pinchDistance);
+    } else if(scale>1){
+      panX+=e.clientX-old.x;panY+=e.clientY-old.y;applyTransform();
+    }
+  });
+  const release=e=>{pointers.delete(e.pointerId);if(pointers.size<2)pinchDistance=0;};
+  canvas.addEventListener("pointerup",release);
+  canvas.addEventListener("pointercancel",release);
+  canvas.addEventListener("lostpointercapture",release);
+  dialog.showModal();
+  showPhoto(index);
+}
 function modal() {
   const p = productOf(state.productId);
   if (!p) return "";
@@ -329,7 +427,7 @@ function modal() {
     <button class="modal-scrim" data-action="close-modal" aria-label="Cerrar detalle"></button>
     <section class="product-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <button class="dialog-close icon-button" data-action="close-modal" aria-label="Cerrar">${icon("close",22)}</button>
-      <div class="dialog-media"><img src="${image}" alt="Vista ilustrativa de ${htmlSafe(p.name)}, ${htmlSafe(p.colors[state.colorIndex].name)}" />
+      <div class="dialog-media"><button type="button" class="dialog-image-zoom-trigger" data-action="zoom-photo" aria-label="Ampliar fotografía de ${htmlSafe(p.name)}" title="Ver fotografía ampliada"><img src="${image}" alt="Vista ilustrativa de ${htmlSafe(p.name)}, ${htmlSafe(p.colors[state.colorIndex].name)}" /><span class="dialog-zoom-hint">${icon("search",17)} Ampliar foto</span></button>
         <div class="dialog-thumbnails">${p.images.map((src, i) => `<button class="thumb ${state.photoIndex === i ? "active" : ""}" data-action="photo" data-index="${i}" aria-label="Ver foto ${i+1}"><img src="${src}" alt="" /></button>`).join("")}</div>
       </div>
       <div class="dialog-details">
@@ -555,6 +653,7 @@ root.addEventListener("click", event => {
   if (a === "color") { state.colorIndex = Number(target.dataset.index); state.photoIndex = state.colorIndex % productOf(state.productId).images.length; state.formFeedback = ""; render(); }
   if (a === "size") { state.size = target.dataset.size; state.formFeedback = ""; render(); }
   if (a === "photo") { state.photoIndex = Number(target.dataset.index); render(); }
+  if (a === "zoom-photo") { openProductImageViewer(); return; }
   if (a === "add-cart") addToBag();
   if (a === "category") { state.category = target.dataset.category; render(); }
   if (a === "reset-filters") { state.category = "Todos"; state.search = ""; state.sort = "featured"; render(); }
