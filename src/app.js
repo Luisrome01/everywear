@@ -340,18 +340,12 @@ function openProductImageViewer() {
       <button type="button" data-zoom-step="-1" aria-label="Foto anterior">←</button>
       <span class="ew-zoom-counter"></span>
       <button type="button" data-zoom-step="1" aria-label="Foto siguiente">→</button>
-    </div><div class="ew-zoom-controls">
-      <button type="button" data-zoom-level="-1" aria-label="Alejar">−</button>
-      <span class="ew-zoom-scale">100%</span>
-      <button type="button" data-zoom-level="1" aria-label="Acercar">+</button>
-      <button type="button" data-zoom-level="0" aria-label="Restablecer zoom">Restablecer</button>
     </div></div>
   </div>`;
   document.body.appendChild(dialog);
   const img=dialog.querySelector(".ew-zoom-image");
   const canvas=dialog.querySelector(".ew-zoom-canvas");
   const counter=dialog.querySelector(".ew-zoom-counter");
-  const scaleLabel=dialog.querySelector(".ew-zoom-scale");
   const pointers=new Map();
   let scale=1,panX=0,panY=0,pinchDistance=0,pinchStartScale=1;
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -364,7 +358,6 @@ function openProductImageViewer() {
     panX=clamp(panX,-Math.max(0,(baseWidth*scale-rect.width)/2),Math.max(0,(baseWidth*scale-rect.width)/2));
     panY=clamp(panY,-Math.max(0,(baseHeight*scale-rect.height)/2),Math.max(0,(baseHeight*scale-rect.height)/2));
     img.style.transform=`translate(${panX}px,${panY}px) scale(${scale})`;
-    scaleLabel.textContent=Math.round(scale*100)+"%";
     canvas.classList.toggle("is-magnified",scale>1);
   }
   function setZoom(next){scale=clamp(next,1,4);if(scale===1){panX=0;panY=0;}applyTransform();}
@@ -382,7 +375,6 @@ function openProductImageViewer() {
   dialog.addEventListener("click",e=>{if(e.target===dialog)dialog.close();});
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});
   dialog.querySelectorAll("[data-zoom-step]").forEach(b=>b.addEventListener("click",()=>showPhoto(index+Number(b.dataset.zoomStep))));
-  dialog.querySelectorAll("[data-zoom-level]").forEach(b=>b.addEventListener("click",()=>setZoom(Number(b.dataset.zoomLevel)===0?1:scale+Number(b.dataset.zoomLevel)*.5)));
   dialog.addEventListener("keydown",e=>{
     if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();showPhoto(index+(e.key==="ArrowRight"?1:-1));}
     if(e.key==="+"||e.key==="="){e.preventDefault();setZoom(scale+.5);}
